@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScanCycle — E-Waste Identifier</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<!-- TensorFlow.js + MobileNet: runs entirely in the browser, no API key required -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
+
+<style>
+  :root{
+    --bg: #0B140F;
+    --panel: #12211A;
+    --panel-2: #182C22;
+    --line: #2A4536;
+    --copper: #C17845;
+    --copper-bright: #E0966A;
+    --teal: #5EEAC0;
+    --amber: #E8B23C;
+    --red: #E0654F;
+    --text: #EAE6DA;
+    --text-dim: #8FA396;
+    --radius: 3px;
+  }
+
+  *{ box-sizing: border-box; }
+
+  body{
+    margin:0;
+    background: var(--bg);
+    background-image:
+      linear-gradient(var(--line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 42px 42px;
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: 'Space Grotesk', sans-serif;
+    min-height: 100vh;
+  }
+
+  .mono{ font-family: 'JetBrains Mono', monospace; }
+
+  .wrap{
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 56px 20px 80px;
+  }
+
+  /* ---------- Header ---------- */
+  header{
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap: 24px;
+    margin-bottom: 48px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 28px;
+  }
+  .brand{
+    display:flex;
+    align-items:center;
+    gap: 12px;
+  }
+  .brand-mark{
+    width: 34px; height: 34px;
+    border: 1.5px solid var(--copper);
+    border-radius: 50%;
+    position: relative;
+    flex-shrink:0;
+  }
+  .brand-mark::before, .brand-mark::after{
+    content:"";
+    position:absolute;
+    background: var(--copper);
+  }
+  .brand-mark::before{ top: 15px; left: 6px; width: 22px; height: 2px; }
+  .brand-mark::after{ top: 6px; left: 15px; width: 2px; height: 22px; }
+  h1{
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    margin:0;
+  }
+  .tagline{
+    font-size: 12px;
+    color: var(--text-dim);
+    margin: 2px 0 0;
+    letter-spacing: 0.04em;
+  }
+  .status-chip{
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .status-chip .dot{
+    display:inline-block;
+    width:6px; height:6px;
+    border-radius:50%;
+    background: var(--amber);
+    margin-right:7px;
+    position:relative; top:-1px;
+  }
+  .status-chip.ready .dot{ background: var(--teal); box-shadow: 0 0 6px var(--teal); }
+  .status-chip.ready{ color: var(--teal); border-color: rgba(94,234,192,0.35); }
+
+  /* ---------- Intro copy ---------- */
+  .intro{
+    font-size: 14.5px;
+    line-height: 1.65;
+    color: var(--text-dim);
+    max-width: 58ch;
+    margin-bottom: 40px;
+  }
+  .intro strong{ color: var(--text); font-weight: 600; }
+
+  /* ---------- Scanner bed ---------- */
+  .scanner{
+    position: relative;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: var(--radius);
+    padding: 3px;
+    margin-bottom: 24px;
+  }
+  .scanner-inner{
+    position: relative;
+    min-height: 320px;
+    border: 1px dashed var(--line);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    padding: 32px 20px;
+    cursor: pointer;
+    overflow:hidden;
+    transition: border-color .15s ease;
+  }
+  .scanner-inner.drag{ border-color: var(--copper); }
+
+  /* corner brackets */
+  .bracket{ position:absolute; width:18px; height:18px; border-color: var(--copper); opacity:.85; }
+  .bracket.tl{ top:10px; left:10px; border-top:2px solid; border-left:2px solid; }
+  .bracket.tr{ top:10px; right:10px; border-top:2px solid; border-right:2px solid; }
+  .bracket.bl{ bottom:10px; left:10px; border-bottom:2px solid; border-left:2px solid; }
+  .bracket.br{ bottom:10px; right:10px; border-bottom:2px solid; border-right:2px solid; }
+
+  .scan-icon{
+    width: 46px; height: 46px;
+    border: 1.5px solid var(--text-dim);
+    border-radius: 50%;
+    display:flex; align-items:center; justify-content:center;
+    margin-bottom: 18px;
+  }
+  .scan-icon svg{ width: 20px; height:20px; stroke: var(--text-dim); }
+
+  .scanner-label{ font-size: 14.5px; font-weight: 500; margin-bottom: 6px; }
+  .scanner-sub{ font-size: 12px; color: var(--text-dim); font-family:'JetBrains Mono', monospace; letter-spacing: 0.02em; }
+
+  #file-input{ display:none; }
+
+  .preview-wrap{
+    position:relative;
+    width:100%;
+    max-height: 420px;
+    display:none;
+    overflow:hidden;
+  }
+  .preview-wrap img{
+    width:100%;
+    max-height: 420px;
+    object-fit: contain;
+    display:block;
+    background: #060B08;
+  }
+  .scanline{
+    position:absolute; left:0; right:0; height:2px;
+    background: linear-gradient(90deg, transparent, var(--teal), transparent);
+    box-shadow: 0 0 12px 2px var(--teal);
+    top:0;
+    animation: sweep 1.7s linear infinite;
+    display:none;
+  }
+  .scanline.active{ display:block; }
+  @keyframes sweep{
+    0%{ top:0%; }
+    100%{ top:100%; }
+  }
+
+  .rescan-row{
+    display:flex; justify-content:flex-end; gap:10px;
+    margin-bottom: 32px;
+    display:none;
+  }
+  .btn{
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.05em;
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--text-dim);
+    padding: 8px 14px;
+    border-radius: var(--radius);
+    cursor:pointer;
+    transition: all .15s ease;
+  }
+  .btn:hover{ border-color: var(--copper); color: var(--copper-bright); }
+
+  /* ---------- Readout panel ---------- */
+  .readout{ display:none; }
+  .readout-head{
+    display:flex; align-items:baseline; justify-content:space-between;
+    font-family:'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+    margin-bottom: 18px;
+  }
+
+  .predictions{ margin-bottom: 28px; }
+  .pred-row{
+    display:grid;
+    grid-template-columns: 1fr 90px 44px;
+    align-items:center;
+    gap: 12px;
+    padding: 7px 0;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+  }
+  .pred-label{ color: var(--text); text-transform: capitalize; }
+  .pred-bar-track{ height:5px; background: var(--panel-2); border-radius:2px; overflow:hidden; }
+  .pred-bar-fill{ height:100%; background: var(--teal); border-radius:2px; width:0%; transition: width .6s ease; }
+  .pred-pct{ text-align:right; color: var(--text-dim); }
+
+  .result-card{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: var(--radius);
+    padding: 24px;
+    margin-bottom: 16px;
+  }
+  .result-top{
+    display:flex; align-items:flex-start; justify-content:space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .result-item-name{ font-size: 19px; font-weight: 700; margin: 0 0 4px; }
+  .result-category{ font-size: 12px; color: var(--text-dim); font-family:'JetBrains Mono', monospace; letter-spacing:0.03em; }
+
+  .verdict{
+    font-family:'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    padding: 6px 11px;
+    border-radius: var(--radius);
+    white-space:nowrap;
+    flex-shrink:0;
+  }
+  .verdict.recyclable{ color: var(--teal); border:1px solid rgba(94,234,192,0.4); background: rgba(94,234,192,0.06); }
+  .verdict.hazard{ color: var(--red); border:1px solid rgba(224,101,79,0.4); background: rgba(224,101,79,0.06); }
+  .verdict.special{ color: var(--amber); border:1px solid rgba(232,178,60,0.4); background: rgba(232,178,60,0.06); }
+
+  .result-body{ font-size: 13.5px; line-height: 1.65; color: var(--text-dim); }
+  .result-body p{ margin: 0 0 12px; }
+  .result-body p:last-child{ margin-bottom:0; }
+  .result-body strong{ color: var(--text); font-weight:600; }
+
+  .protocol-label{
+    font-family:'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    color: var(--copper-bright);
+    margin: 18px 0 6px;
+    display:block;
+  }
+
+  .no-match{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: var(--radius);
+    padding: 22px 24px;
+    font-size: 13.5px;
+    color: var(--text-dim);
+    line-height: 1.6;
+    margin-bottom: 16px;
+  }
+  .no-match strong{ color: var(--amber); }
+
+  .disclaimer{
+    font-size: 11.5px;
+    color: var(--text-dim);
+    line-height: 1.6;
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+    margin-top: 8px;
+  }
+
+  footer{
+    margin-top: 56px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    font-family:'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    color: var(--text-dim);
+    letter-spacing: 0.04em;
+    display:flex;
+    justify-content:space-between;
+    flex-wrap:wrap;
+    gap: 8px;
+  }
+
+  @media (max-width: 480px){
+    .wrap{ padding: 36px 16px 60px; }
+    header{ flex-direction:column; gap:14px; }
+    .pred-row{ grid-template-columns: 1fr 60px 40px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <header>
+    <div class="brand">
+      <div class="brand-mark"></div>
+      <div>
+        <h1>ScanCycle</h1>
+        <p class="tagline">E-waste identifier &amp; disposal guide</p>
+      </div>
+    </div>
+    <div class="status-chip" id="status-chip"><span class="dot"></span><span id="status-text">LOADING MODEL</span></div>
+  </header>
+
+  <p class="intro">
+    Upload a photo of an electronic item — a phone, laptop, charger, appliance, anything with a plug or a battery.
+    <strong>ScanCycle</strong> identifies it using an on-device AI model (nothing is uploaded to a server) and tells
+    you whether it can be recycled, if it's hazardous, and how to dispose of it properly.
+  </p>
+
+  <div class="scanner">
+    <div class="scanner-inner" id="dropzone">
+      <div class="bracket tl"></div>
+      <div class="bracket tr"></div>
+      <div class="bracket bl"></div>
+      <div class="bracket br"></div>
+
+      <div id="prompt-state">
+        <div class="scan-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5a1 1 0 0 1 1-1h2"/><path d="M17 4h2a1 1 0 0 1 1 1v2"/><path d="M20 17v2a1 1 0 0 1-1 1h-2"/><path d="M7 20H5a1 1 0 0 1-1-1v-2"/><circle cx="12" cy="12" r="3"/></svg>
+        </div>
+        <div class="scanner-label">Drop an image here, or click to upload</div>
+        <div class="scanner-sub">JPG · PNG · WEBP — processed locally in your browser</div>
+      </div>
+
+      <div class="preview-wrap" id="preview-wrap">
+        <img id="preview-img" src="" alt="Uploaded item">
+        <div class="scanline" id="scanline"></div>
+      </div>
+    </div>
+    <input type="file" id="file-input" accept="image/*">
+  </div>
+
+  <div class="rescan-row" id="rescan-row">
+    <button class="btn" id="rescan-btn">↺ SCAN ANOTHER ITEM</button>
+  </div>
+
+  <div class="readout" id="readout">
+
+    <div class="readout-head">
+      <span>CLASSIFICATION READOUT</span>
+      <span id="readout-time"></span>
+    </div>
+
+    <div class="predictions" id="predictions"></div>
+
+    <div id="result-slot"></div>
+
+    <div class="disclaimer">
+      This tool uses a general-purpose vision model (MobileNet, trained on ImageNet), not one purpose-built for
+      e-waste. It's a helpful first read, not a certified assessment — when in doubt, confirm with your local
+      recycling facility, especially for anything containing a battery or a screen.
+    </div>
+  </div>
+
+  <footer>
+    <span>NO API KEY · NO SERVER UPLOAD · RUNS IN-BROWSER</span>
+    <span>MOBILENET v2</span>
+  </footer>
+
+</div>
+
+<script>
+/* ---------------------------------------------------------------
+   E-WASTE KNOWLEDGE BASE
+   Maps keywords found in MobileNet / ImageNet class labels to
+   e-waste categories with recycling guidance. Matching is done by
+   substring search across the model's top-5 predictions, so a
+   label like "cellular telephone, cellular phone, cellphone" will
+   match the "phone" keyword.
+------------------------------------------------------------------*/
+const KNOWLEDGE_BASE = [
+  {
+    keywords: ["cellular telephone", "cellphone", "mobile phone", "iphone"],
+    name: "Smartphone / Mobile Phone",
+    category: "IT & Telecom Equipment",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — BATTERY HAZARD",
+    body: "Contains a lithium-ion battery plus recoverable gold, silver, copper and rare-earth elements. Never bin it — punctured lithium batteries can catch fire in waste trucks and landfill compactors.",
+    protocol: "Take it to a manufacturer take-back program, an e-waste drop-off point, or a retailer battery/phone collection bin. Wipe your data and remove any SIM/SD card first."
+  },
+  {
+    keywords: ["laptop", "notebook computer"],
+    name: "Laptop Computer",
+    category: "IT Equipment",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — BATTERY HAZARD",
+    body: "Laptops contain a lithium battery, a circuit board with recoverable metals, and sometimes small amounts of mercury in older screens. Highly recyclable but must go through certified e-waste channels.",
+    protocol: "Back up and wipe the hard drive, remove the battery if it's user-removable, and take it to a certified e-waste recycler or manufacturer trade-in program."
+  },
+  {
+    keywords: ["desktop computer"],
+    name: "Desktop Computer",
+    category: "IT Equipment",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "The metal casing, circuit boards, and internal components (CPU, RAM, drives) are all valuable for recycling. Older units may contain lead solder.",
+    protocol: "Drop off at a certified e-waste recycler. Many offer free data-wiping or physical drive destruction for privacy."
+  },
+  {
+    keywords: ["monitor", "screen, CRT screen"],
+    name: "Computer Monitor / Screen",
+    category: "Display Equipment",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — HANDLE WITH CARE",
+    body: "Older CRT monitors contain leaded glass and should never be broken or binned. Flat LCD/LED screens may contain mercury in the backlight.",
+    protocol: "Take to a certified e-waste facility that specifically accepts monitors — many general recyclers won't take CRTs due to the leaded glass."
+  },
+  {
+    keywords: ["computer keyboard"],
+    name: "Computer Keyboard",
+    category: "IT Peripheral",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Mostly plastic and copper wiring with a small circuit membrane. Low hazard, but shouldn't go in general recycling because of the mixed materials.",
+    protocol: "Drop off at an e-waste bin or electronics retailer collection point."
+  },
+  {
+    keywords: ["mouse, computer mouse"],
+    name: "Computer Mouse",
+    category: "IT Peripheral",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Small mixed-material device — plastic shell, small circuit board, sometimes a battery if wireless.",
+    protocol: "Remove batteries if wireless and dispose separately. Recycle the mouse body through an e-waste collection point."
+  },
+  {
+    keywords: ["printer"],
+    name: "Printer",
+    category: "Office Equipment",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — INK/TONER HAZARD",
+    body: "Contains circuit boards, motors, and often residual ink or toner cartridges, which are considered hazardous waste on their own.",
+    protocol: "Remove and separately recycle any ink or toner cartridges (many stores accept these for free), then take the printer body to an e-waste recycler."
+  },
+  {
+    keywords: ["photocopier"],
+    name: "Photocopier",
+    category: "Office Equipment",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — SPECIALIST HANDLING",
+    body: "Large mixed-material machine with toner, glass, and significant metal/plastic content. Too large for standard e-waste bins.",
+    protocol: "Contact a commercial e-waste recycler or the original supplier — many offer bulk office-equipment pickup."
+  },
+  {
+    keywords: ["modem"],
+    name: "Modem / Router",
+    category: "IT & Telecom Equipment",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Small networking device with a circuit board and external power adapter, both of which are recyclable through e-waste channels.",
+    protocol: "Recycle the unit and its power adapter together at an e-waste drop-off point."
+  },
+  {
+    keywords: ["iPod"],
+    name: "Portable Media Player",
+    category: "Consumer Electronics",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — BATTERY HAZARD",
+    body: "Contains a small lithium battery sealed inside the casing, plus recoverable metals in its circuitry.",
+    protocol: "Take to a manufacturer take-back program or e-waste drop-off — don't puncture or crush it."
+  },
+  {
+    keywords: ["radio, wireless"],
+    name: "Radio",
+    category: "Consumer Electronics",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Circuit board, speaker, and casing are recoverable. May run on disposable batteries, which need separate disposal.",
+    protocol: "Remove any batteries and recycle separately. Take the radio itself to an e-waste collection point."
+  },
+  {
+    keywords: ["cassette player", "tape player"],
+    name: "Cassette / Tape Player",
+    category: "Consumer Electronics",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Older electronics like this often contain more recoverable metal per unit than modern equivalents.",
+    protocol: "Recycle through an e-waste collection point rather than general trash."
+  },
+  {
+    keywords: ["CD player"],
+    name: "CD Player",
+    category: "Consumer Electronics",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Contains a laser assembly, motor, and circuit board — all recoverable through e-waste recycling.",
+    protocol: "Drop off at an e-waste bin or electronics retailer collection point."
+  },
+  {
+    keywords: ["microwave"],
+    name: "Microwave Oven",
+    category: "Household Appliance",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — SPECIALIST HANDLING",
+    body: "Contains a high-voltage capacitor that can hold a dangerous charge even when unplugged, plus a magnetron with recoverable metals.",
+    protocol: "Never dismantle it yourself. Take it to an appliance or e-waste recycler equipped to safely discharge the capacitor."
+  },
+  {
+    keywords: ["dishwasher"],
+    name: "Dishwasher",
+    category: "Household Appliance",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE — BULK ITEM",
+    body: "Mostly steel and other recoverable metals, plus a control board and motor.",
+    protocol: "Arrange a bulk e-waste/appliance pickup, or ask the retailer if they'll haul away the old unit when delivering a new one."
+  },
+  {
+    keywords: ["washer", "washing machine"],
+    name: "Washing Machine",
+    category: "Household Appliance",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE — BULK ITEM",
+    body: "Predominantly steel and other metals with high scrap value, plus a motor and control board.",
+    protocol: "Arrange a bulk appliance pickup through your municipality or an appliance recycler."
+  },
+  {
+    keywords: ["toaster"],
+    name: "Toaster",
+    category: "Small Appliance",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Mostly metal with heating-element wiring — a good candidate for small-appliance recycling.",
+    protocol: "Take to a small-appliance or e-waste collection point rather than general trash."
+  },
+  {
+    keywords: ["space heater"],
+    name: "Space Heater",
+    category: "Small Appliance",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Contains a heating element and sometimes a fan motor, both recoverable via appliance recycling.",
+    protocol: "Take to a small-appliance or e-waste collection point."
+  },
+  {
+    keywords: ["hand blower", "hair dryer", "hair drier"],
+    name: "Hair Dryer",
+    category: "Small Appliance",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Small motor and heating coil inside a plastic housing — accepted by most small-appliance recyclers.",
+    protocol: "Take to a small-appliance or e-waste collection point rather than general trash."
+  },
+  {
+    keywords: ["electric fan"],
+    name: "Electric Fan",
+    category: "Small Appliance",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Mostly metal and plastic with a simple motor — straightforward to recycle.",
+    protocol: "Take to a small-appliance or e-waste collection point."
+  },
+  {
+    keywords: ["vacuum"],
+    name: "Vacuum Cleaner",
+    category: "Small Appliance",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Motor, cord, and casing are recoverable. Cordless models also contain a battery that needs separate handling.",
+    protocol: "If cordless, remove the battery for separate battery recycling, then take the body to an e-waste or appliance recycler."
+  },
+  {
+    keywords: ["remote control"],
+    name: "Remote Control",
+    category: "Consumer Electronics",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Small plastic device with a simple circuit board. Almost always powered by disposable batteries.",
+    protocol: "Remove batteries and recycle them separately, then drop the remote itself in an e-waste bin."
+  },
+  {
+    keywords: ["projector"],
+    name: "Projector",
+    category: "AV Equipment",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — LAMP HAZARD",
+    body: "Older projector bulbs can contain mercury and should be handled as hazardous waste separately from the projector body.",
+    protocol: "Remove the bulb if accessible and take it to a hazardous-waste or bulb-recycling point. Recycle the projector body via e-waste channels."
+  },
+  {
+    keywords: ["television", "tv, monitor"],
+    name: "Television",
+    category: "Display Equipment",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — HANDLE WITH CARE",
+    body: "Older CRT TVs contain leaded glass; flat-panel TVs may contain mercury in the backlight. Both require certified handling.",
+    protocol: "Take to a certified e-waste facility that accepts televisions — check first, since not all general recyclers take large CRTs."
+  },
+  {
+    keywords: ["oscilloscope"],
+    name: "Oscilloscope / Lab Instrument",
+    category: "Electronic Instrument",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Contains a circuit board and display with recoverable metals, similar to other electronic instruments.",
+    protocol: "Take to a certified e-waste recycler that handles electronic instruments."
+  },
+  {
+    keywords: ["digital clock", "analog clock", "digital watch"],
+    name: "Clock / Watch",
+    category: "Small Electronics",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Small device, often with a button-cell battery inside — the battery needs separate handling from the casing.",
+    protocol: "Remove any button-cell battery and take it to a battery drop-off point, then recycle the device body as e-waste."
+  },
+  {
+    keywords: ["reflex camera", "polaroid camera", "camera"],
+    name: "Camera",
+    category: "Consumer Electronics",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — BATTERY HAZARD",
+    body: "Digital cameras contain a rechargeable battery and a circuit board with recoverable metals.",
+    protocol: "Remove the battery if possible and recycle it separately, then take the camera body to an e-waste drop-off point."
+  },
+  {
+    keywords: ["hard disc", "disk drive"],
+    name: "Hard Disk Drive",
+    category: "IT Component",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — DATA SECURITY",
+    body: "Contains recoverable metals including rare-earth magnets, but also stores personal data even after deletion.",
+    protocol: "Have the drive professionally wiped or physically destroyed before recycling through a certified e-waste facility."
+  },
+  {
+    keywords: ["power drill"],
+    name: "Power Drill",
+    category: "Power Tool",
+    verdict: "hazard",
+    verdictLabel: "RECYCLE — BATTERY HAZARD",
+    body: "Cordless drills contain a rechargeable battery pack alongside a motor and circuit board.",
+    protocol: "Remove the battery pack for separate battery recycling, then recycle the tool body as e-waste or scrap metal."
+  },
+  {
+    keywords: ["joystick"],
+    name: "Game Controller",
+    category: "Consumer Electronics",
+    verdict: "recyclable",
+    verdictLabel: "RECYCLABLE",
+    body: "Small plastic device with a circuit board, sometimes with a rechargeable or disposable battery.",
+    protocol: "Remove batteries if present and recycle separately, then drop the controller in an e-waste bin."
+  }
+];
+
+/* ---------------------------------------------------------------
+   APP LOGIC
+------------------------------------------------------------------*/
+let model = null;
+
+const statusChip = document.getElementById('status-chip');
+const statusText = document.getElementById('status-text');
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('file-input');
+const promptState = document.getElementById('prompt-state');
+const previewWrap = document.getElementById('preview-wrap');
+const previewImg = document.getElementById('preview-img');
+const scanline = document.getElementById('scanline');
+const rescanRow = document.getElementById('rescan-row');
+const rescanBtn = document.getElementById('rescan-btn');
+const readout = document.getElementById('readout');
+const predictionsEl = document.getElementById('predictions');
+const resultSlot = document.getElementById('result-slot');
+const readoutTime = document.getElementById('readout-time');
+
+async function loadModel(){
+  try{
+    model = await mobilenet.load({version: 2, alpha: 1.0});
+    statusChip.classList.add('ready');
+    statusText.textContent = 'MODEL READY';
+  }catch(err){
+    statusText.textContent = 'MODEL FAILED TO LOAD';
+    console.error(err);
+  }
+}
+loadModel();
+
+dropzone.addEventListener('click', () => fileInput.click());
+dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropzone.classList.remove('drag');
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', (e) => {
+  if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]);
+});
+rescanBtn.addEventListener('click', resetScanner);
+
+function resetScanner(){
+  fileInput.value = '';
+  promptState.style.display = 'flex';
+  promptState.style.display = '';
+  previewWrap.style.display = 'none';
+  rescanRow.style.display = 'none';
+  readout.style.display = 'none';
+  scanline.classList.remove('active');
+}
+
+function handleFile(file){
+  if (!file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    previewImg.src = e.target.result;
+    promptState.style.display = 'none';
+    previewWrap.style.display = 'block';
+    rescanRow.style.display = 'flex';
+    previewImg.onload = () => runScan();
+  };
+  reader.readAsDataURL(file);
+}
+
+async function runScan(){
+  readout.style.display = 'none';
+  scanline.classList.add('active');
+
+  if (!model){
+    await loadModel();
+  }
+
+  // Small delay so the scan animation is visible even on fast local inference
+  const [predictions] = await Promise.all([
+    model.classify(previewImg, 5),
+    new Promise(res => setTimeout(res, 900))
+  ]);
+
+  scanline.classList.remove('active');
+  renderResults(predictions);
+}
+
+function renderResults(predictions){
+  readoutTime.textContent = new Date().toLocaleTimeString();
+
+  // Render prediction bars
+  predictionsEl.innerHTML = '';
+  predictions.forEach(p => {
+    const pct = (p.probability * 100).toFixed(1);
+    const row = document.createElement('div');
+    row.className = 'pred-row';
+    row.innerHTML = `
+      <div class="pred-label">${cleanLabel(p.className)}</div>
+      <div class="pred-bar-track"><div class="pred-bar-fill" style="width:${pct}%"></div></div>
+      <div class="pred-pct">${pct}%</div>
+    `;
+    predictionsEl.appendChild(row);
+  });
+
+  // Find first prediction that matches a known e-waste category
+  let match = null;
+  for (const p of predictions){
+    const label = p.className.toLowerCase();
+    const found = KNOWLEDGE_BASE.find(entry =>
+      entry.keywords.some(kw => label.includes(kw.toLowerCase()))
+    );
+    if (found){ match = found; break; }
+  }
+
+  resultSlot.innerHTML = '';
+  if (match){
+    const card = document.createElement('div');
+    card.className = 'result-card';
+    card.innerHTML = `
+      <div class="result-top">
+        <div>
+          <p class="result-item-name">${match.name}</p>
+          <p class="result-category">${match.category}</p>
+        </div>
+        <div class="verdict ${match.verdict}">${match.verdictLabel}</div>
+      </div>
+      <div class="result-body">
+        <p>${match.body}</p>
+        <span class="protocol-label">DISPOSAL PROTOCOL</span>
+        <p>${match.protocol}</p>
+      </div>
+    `;
+    resultSlot.appendChild(card);
+  } else {
+    const div = document.createElement('div');
+    div.className = 'no-match';
+    div.innerHTML = `
+      <strong>No confident e-waste match.</strong><br><br>
+      The top prediction was <strong>"${cleanLabel(predictions[0].className)}"</strong>, which isn't in this tool's
+      electronics database. This could mean the item isn't electronic, the photo is unclear, or it's a device type
+      this demo doesn't cover yet. Try a clearer, well-lit photo with the item centered and filling most of the frame —
+      or if you believe this is an electronic item, dispose of it via your nearest e-waste collection point to be safe.
+    `;
+    resultSlot.appendChild(div);
+  }
+
+  readout.style.display = 'block';
+}
+
+function cleanLabel(label){
+  return label.split(',')[0].trim();
+}
+</script>
+
+</body>
+</html>
